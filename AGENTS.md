@@ -80,10 +80,12 @@ Do not begin implementing the plan: only create the file.
   system `python3`).
 - Dependencies come from `pyproject.toml` (setuptools, core + extras), not the
   old requirement files. `requirements.txt`/`requirements-gpu.txt` are kept only
-  as reproducibility locks. Core install: `uv pip install -e .` (gets CPU torch
-  from PyPI on Linux). Optional feature extras: `-e ".[rapidocr]"`, `.[anki]`,
-  `.[gpu]`; `run.sh` also accepts `RAG_PIP_EXTRAS=rapidocr,anki`. GPU CUDA torch
-  is resolved by `run.sh` via the PyTorch index (extra can't express the URL).
+  as reproducibility locks — do not install from them. Core install: `uv pip
+  install -e .`. Optional feature extras: `-e ".[rapidocr]"`, `.[anki]`,
+  `.[gpu]`; `run.sh` also accepts `RAG_PIP_EXTRAS=rapidocr,anki`. `run.sh`
+  installs CPU-only torch from the PyTorch CPU index on Linux (PyPI's Linux
+  torch wheels bundle CUDA); GPU CUDA torch is resolved via the PyTorch CUDA
+  index (extra can't express the URL).
 - Embedding device is auto-detected: `scripts/_paths.py` `resolve_device()`
   returns `cuda` when `torch.cuda.is_available()` else `cpu`, honoring the
   `embed_device` config (`auto` | `cpu` | `cuda`). Never hardcode
@@ -102,9 +104,12 @@ Do not begin implementing the plan: only create the file.
   via `_paths.merge_local_config`. `llm_api_key` is the only `SECRET_KEYS`
   entry — never persist it into `config.json` or return it to the client.
 
-### Verification (no unit tests)
+### Verification
 
-- There is no pytest/unit-test suite. Compile checks (per `tuning.md`):
+- Unit tests live in `tests/` and run with pytest:
+  - `.venv/bin/python -m pip install -e ".[dev]"` (once)
+  - `.venv/bin/python -m pytest`
+- Compile checks (per `tuning.md`):
   - `python -m py_compile scripts/*.py`
   - `node --check` on the extracted inline JS from `web/index.html`
 - The regression gate is the offline eval harness `scripts/eval.py`

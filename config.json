@@ -52,15 +52,5 @@
   "ocr_languages": [
     "en"
   ],
-  "lexical_backend": "auto",
-  "sets": {
-    "library": {
-      "path": "/path/to/your/library",
-      "kind": "local"
-    },
-    "reference_books": {
-      "path": "/path/to/nlp/books",
-      "kind": "local"
-    }
-  }
+  "lexical_backend": "auto"
 }

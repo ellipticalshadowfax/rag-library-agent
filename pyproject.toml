@@ -68,7 +68,10 @@ dev = [
 # torch wheel (torch==2.x+cuNN, which transitively installs the nvidia-* runtime
 # libs pinned in requirements-gpu.txt) is resolved by run.sh via that index.
 # This extra exists as an opt-in marker; run.sh treats it specially.
-#   ./run.sh                  -> CPU install (PyPI torch, naturally CPU on Linux)
+#   ./run.sh                  -> CPU install: run.sh pre-installs the lean
+#                                CPU-only torch wheel from the PyTorch CPU index
+#                                (PyPI's default torch bundles CUDA on Linux,
+#                                ~870 MB+), then `-e .`
 #   RAG_DEVICE=gpu ./run.sh   -> resolves CUDA torch + this extra
 gpu = []
 

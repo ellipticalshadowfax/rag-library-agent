@@ -2,7 +2,11 @@
 
 A local, self-hosted document assistant. Point it at your ebook/PDF library, let it
 build a searchable vector index, then ask questions about your collection in a browser
-UI. Everything runs on your machine — no cloud, no data leaves your disk.
+UI. Indexing, OCR, embeddings, and retrieval run entirely on your machine. Chat sends
+the retrieved passages to whatever OpenAI-compatible LLM endpoint you configure — a
+local server (LM Studio / llama.cpp) or a cloud provider — so with a cloud endpoint
+those passages leave your machine. No LLM key or server is required to install, start
+the app, index, or use the non-LLM features.
 
 Books tagged as Fiction/Short Stories in Calibre are treated as fiction: the assistant
 will answer questions about their content but won't present it as factual.
@@ -36,15 +40,25 @@ Your library ──► chunk + embed ──► vector index ──► retrieve +
   (PDF/EPUB)      (local model)     (ChromaDB)      (dense + BM25)      (any API)
 ```
 
-An MCP server is also included so you can use the library as a tool from LM Studio
-or any MCP-compatible chat client, instead of the web UI. MCP exposes tools for
-searching, summarizing, listing, quiz planning & building, grading, review queues,
-and even config editing — all share the same persistence layer as the web app.
+Optional: an MCP server is also included so you can use the library as a tool from
+LM Studio or any MCP-compatible chat client, instead of the web UI. It is not required
+for the web app. MCP exposes tools for searching, summarizing, listing, quiz planning
+& building, grading, review queues, and even config editing — all share the same
+persistence layer as the web app.
 
 ## Getting started
 
-**Requirements:** Python 3.10+ on Linux. An LLM API if you want to chat (any
-OpenAI-compatible endpoint — local LM Studio, llama.cpp, or a cloud provider).
+**Requirements:** Python 3.10+ on Linux. System `tesseract-ocr` (plus language packs,
+e.g. `tesseract-ocr-eng`) is needed only if you want OCR for scanned PDFs. An LLM API
+is optional — only needed for chat, summaries, and quiz generation; the app starts
+and indexes without one. If you want chat, any OpenAI-compatible endpoint works
+(local LM Studio, llama.cpp, or a cloud provider).
+
+> **Do not install from `requirements.txt`.** The supported install path is
+> `./run.sh` or `pip install -e .` (see [Manual setup](#manual-setup-if-runsh-doesnt-work)).
+> `requirements.txt` / `requirements-gpu.txt` are frozen lock snapshots for
+> reproducibility — they include optional OCR packages and a pinned torch build, and
+> are not meant to be passed to `pip install -r` for setup.
 
 ```bash
 git clone <repo-url> rag-library-agent
@@ -56,19 +70,24 @@ chmod +x run.sh
 That single command:
 - Creates a Python virtual environment in `.venv/`
 - Installs the **core** dependencies from `pyproject.toml` (torch CPU wheels, sentence-transformers, ChromaDB, Flask, MCP, etc.). Installing extras pulls in optional heavy deps only if you ask for them.
-- Downloads the embedding model once (~50 MB)
-- Checks if the LLM API is reachable (warns if not — you can still set it up from the UI)
+- Pre-downloads the embedding model (~470 MB) and reranker (~90 MB) once (optional: set `RAG_SKIP_MODEL_DOWNLOAD=1` to skip; models then download lazily on first use, and a failed download only warns and still starts the server)
+- Checks if the LLM API is reachable (warns if not — it is optional; you can still set it up from the UI)
 - Starts the web app at **http://localhost:5000**
 
 ### Custom options
 
 ```bash
 RAG_PORT=8080 ./run.sh                        # different port
-RAG_HOST=0.0.0.0 ./run.sh                     # listen on all interfaces (LAN access)
+RAG_HOST=0.0.0.0 RAG_ALLOWED_HOSTS=192.168.1.50 ./run.sh  # LAN access (list your LAN host/IP)
 RAG_DEVICE=gpu ./run.sh                       # GPU install (NVIDIA driver + VRAM needed)
 RAG_PIP_EXTRAS=rapidocr ./run.sh              # also install the optional rapidocr OCR backend
 RAG_PIP_EXTRAS=rapidocr,anki ./run.sh         # plus Anki .apkg quiz export
+RAG_SKIP_MODEL_DOWNLOAD=1 ./run.sh            # start without pre-downloading models
 ```
+
+> **LAN access:** the server's host/origin guard only allows loopback hosts plus the
+> comma-separated `RAG_ALLOWED_HOSTS` list. With `RAG_HOST=0.0.0.0`, add the hostname
+> or IP you browse to (e.g. `RAG_ALLOWED_HOSTS=192.168.1.50`) or requests get 403.
 
 Optional extras (installed via `RAG_PIP_EXTRAS` or `pip install ".[extra]"`):
 
@@ -86,13 +105,45 @@ python3 -m venv .venv
 .venv/bin/pip install uv
 # CPU-only torch first — PyPI's default torch bundles CUDA on Linux (~870MB+);
 # the +cpu wheel is ~200MB. (For GPU, use RAG_DEVICE=gpu ./run.sh instead.)
-uv pip install "torch" --index-url https://download.pytorch.org/whl/cpu --python .venv/bin/python
-uv pip install -e . --python .venv/bin/python
+.venv/bin/uv pip install "torch" --index-url https://download.pytorch.org/whl/cpu --python .venv/bin/python
+.venv/bin/uv pip install -e . --python .venv/bin/python
+# Pre-download the embedding + reranker models (the app defaults to
+# HF_HUB_OFFLINE=1; missing models also download lazily on first use, but
+# pre-fetching avoids surprises). Adjust names if config.json overrides them.
+.venv/bin/python - <<'PY'
+from sentence_transformers import SentenceTransformer, CrossEncoder
+SentenceTransformer("intfloat/multilingual-e5-small", device="cpu")
+CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2", device="cpu")
+PY
 .venv/bin/python scripts/server.py
 ```
 
 Optional extras: append to `-e .` as `-e ".[rapidocr]"` / `-e ".[anki]"`, or for
-GPU run `RAG_DEVICE=gpu ./run.sh`.
+GPU run `RAG_DEVICE=gpu ./run.sh`. For OCR with Tesseract, install the system
+binary: `sudo apt install tesseract-ocr tesseract-ocr-eng`.
+
+### Running without an LLM
+
+No LLM API key or local LLM server is required to start the app. Nothing in
+`config.json` needs an LLM key (`llm_api_key` is optional, only for remote/cloud
+providers, and is stored in `config.local.json`). The default `llm_base_url` is a
+placeholder — the app warns if it is unreachable and starts anyway.
+
+Works with no LLM:
+- Install/start, Setup tab, first-run wizard (**Skip for now** is safe: it marks
+  setup complete and lets you configure the LLM later), Scan, OCR, Ingest
+- Catalog/list mode in Chat ("list books about X", "how many books are in my
+  library") — deterministic, no LLM involved
+- Study tab player and grading of existing deterministic questions (mcq /
+  true-false / fill-blank)
+- FSRS spaced-repetition review of missed/weak questions
+- Offline retrieval evals (`scripts/eval.py`)
+
+Requires an LLM endpoint:
+- Chat Q&A (agentic or single-pass)
+- Book/work summaries
+- Quiz planning and generation, and optional LLM grading of short answers
+- Multi-hop retrieval (`retrieval_hops_driver: "llm"`)
 
 ## Using the app
 
@@ -100,6 +151,8 @@ Open http://localhost:5000. The app has six tabs:
 
 **Setup** — Configure your library folders, LLM API endpoint, and embedding model.
 There's a folder picker for convenience, and a first-run wizard on fresh installs.
+The wizard's LLM step is optional — **Skip for now** saves an empty setup and marks
+it complete without requiring an LLM endpoint (you can configure one later in Setup).
 Saving persists settings to `config.json`; your collection paths (`sets`) and the
 API key go to the gitignored `config.local.json` instead, so saving a collection
 does not dirty the tracked file. An existing `config.json` with `sets` is migrated
@@ -168,14 +221,16 @@ export formats — is documented in **[quiz.md](quiz.md)**. Here's a quick overv
 
 All settings live in `config.json`, read through a central `_paths` module (with
 `RAG_ROOT` override for symlinked deployments — see **AGENTS.md**). Most knobs are
-tunable via the Setup tab; advanced/internal keys can be edited in config.json directly.
+tunable via the Setup tab; advanced/internal keys can be edited in config.json
+directly. The full registry of keys (labels, groups, min/max, advanced flags) is
+available while the server is running at `GET /api/config/schema`.
 
 ### Core settings
 
 | Key | Default | What it does |
 |-----|---------|--------------|
 | `embed_model` | `intfloat/multilingual-e5-small` | Sentence-Transformers embedding model |
-| `embed_device` | `cpu` | Device to run embeddings on |
+| `embed_device` | `auto` | Device for embeddings/reranking: `auto` (CUDA if available, else CPU), `cpu`, or `cuda` |
 | `chunk_tokens` | `330` | Tokens per chunk (keep under model max) |
 | `chunk_overlap` | `60` | Overlap between consecutive chunks |
 | `llm_base_url` | `http://localhost:1234/v1` | OpenAI-compatible LLM endpoint |
@@ -240,7 +295,9 @@ For guidance on how RAG parameters behave across different corpora and machines,
 
 ### Library sets
 
-You can organize multiple directories under named "sets":
+You can organize multiple directories under named "sets". Sets live in the
+gitignored `config.local.json` (the tracked `config.json` ships no placeholder
+paths); add them through the Setup tab/wizard or define them there directly:
 
 ```json
 "sets": {
@@ -249,16 +306,19 @@ You can organize multiple directories under named "sets":
 }
 ```
 
-### LLM API
+### LLM API (optional)
 
 The chat backend talks to any **OpenAI-compatible** endpoint. In the Setup tab you
 can set the URL, model, and optional API key, then test the connection. This works
-with local servers (LM Studio, llama.cpp, vLLM) or cloud APIs.
+with local servers (LM Studio, llama.cpp, vLLM) or cloud APIs. It is entirely
+optional: the app starts and indexes without an endpoint or key, and only chat,
+summaries, and quiz generation need one. `scripts/start_lmstudio.sh` is an optional
+helper for launching LM Studio headless on port 1234.
 
-## MCP server (for LM Studio)
+## MCP server (optional, for LM Studio)
 
-If you prefer chatting in LM Studio's GUI, the library can be exposed as an MCP
-server. Available tools:
+Optional — not required for the web app. If you prefer chatting in LM Studio's
+GUI, the library can be exposed as an MCP server. Available tools:
 
 - **`search_library`** — hybrid search across your book index
 - **`summarize_work`** — retrieve excerpts of a specific book for summarization
@@ -284,7 +344,9 @@ you get full-book coverage even for books without parent-child indexing.
 Scanned PDFs (no text layer) are skipped by default and flagged in the Scan tab.
 Enable OCR in the config or the Setup tab. The system supports two engines —
 Tesseract and RapidOCR — and an automatic comparison tool picks the better one
-for each file:
+for each file. Tesseract needs the system binary (install `tesseract-ocr` and any
+language packs, e.g. `sudo apt install tesseract-ocr tesseract-ocr-eng`); RapidOCR
+is the pip extra `.[rapidocr]` and needs no system binary:
 
 ```bash
 .venv/bin/python scripts/ocr_compare.py /path/to/library         # compare + OCR
@@ -312,8 +374,14 @@ For power users who prefer the terminal:
 
 | File / Directory | What it is |
 |------------------|------------|
-| `config.json` | All settings (embed model, LLM endpoint, chunking, etc.) |
+| `config.json` | Tracked default settings (embed model, LLM endpoint, chunking, etc.) |
 | `config.local.json` | Machine-specific state (gitignored): collection paths (`sets`), API key, overrides |
+| `scripts/` | Python backend: Flask API, retrieval, ingest, OCR, quiz pipeline, eval, MCP |
+| `web/index.html` | Single-page browser UI (vanilla JS + vendored libs in `web/vendor/`) |
+| `tests/` | Pytest suite (`pip install -e ".[dev]"`, then `python -m pytest`) |
+| `evals/` | Golden retrieval set + baseline/results JSON for `scripts/eval.py` |
+| `run.sh` / `run_mcp.sh` | Launchers for the web app and optional MCP server |
+| `requirements*.txt` | Frozen lock snapshots (not the install path; use `./run.sh` or `pip install -e .`) |
 | `index/` | ChromaDB vector index |
 | `manifest.db` | SQLite database tracking file ingest status + BM25 lexical index |
 | `ingest.log` | Full ingest log |
@@ -361,8 +429,9 @@ sits alongside several well-known ones:
   another machine. There is no external vector database or framework runtime to
   stand up — just Python and ChromaDB on disk.
 - **Local-first by default.** Embeddings run on CPU, and the LLM can be your own
-  LM Studio / llama.cpp instance. Your data never has to leave the machine, which
-  matters for a private book collection.
+  LM Studio / llama.cpp instance. With a local LLM your data never leaves the
+  machine; with a cloud endpoint, chat passages are sent there, which matters for
+  a private book collection.
 - **Opinionated retrieval, not a blank toolkit.** You get hybrid dense+BM25
   fusion, cross-encoder reranking, a low-relevance guard, and a fiction
   awareness layer wired in and tuned out of the box — no assembly required.

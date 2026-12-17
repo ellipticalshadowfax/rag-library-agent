@@ -12,6 +12,7 @@ next to the code. If unset, the code-relative default is used (the normal
 in-place install).
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -347,6 +348,47 @@ class OllamaRemoteEmbedder:
         return arr[0] if single else arr
 
 
+@contextlib.contextmanager
+def hf_download_allowed_if_uncached(model: str):
+    """Temporarily allow HuggingFace downloads when ``model`` isn't cached.
+
+    Entry points set ``HF_HUB_OFFLINE=1`` so normal startup never phones home.
+    A fresh install that skipped pre-download still needs the Hub on first
+    use (wizard "Download / load", ingest, rerank), so flip offline mode off
+    for just this model load and restore it afterwards.
+    """
+    cached = False
+    if model:
+        try:
+            import huggingface_hub
+            snap = huggingface_hub.snapshot_download(model, local_files_only=True)
+            cached = bool(snap) and any(Path(snap).iterdir())
+        except Exception:
+            cached = False
+    if cached:
+        yield
+        return
+
+    prev_env = os.environ.get("HF_HUB_OFFLINE")
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    hf_constants = None
+    try:
+        try:
+            import huggingface_hub.constants as hf_constants
+        except Exception:
+            hf_constants = None
+        if hf_constants is not None:
+            hf_constants.HF_HUB_OFFLINE = False
+        yield
+    finally:
+        if hf_constants is not None:
+            hf_constants.HF_HUB_OFFLINE = True
+        if prev_env is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = prev_env
+
+
 def build_embedder(cfg):
     """Factory for the embedding model: local sentence-transformers (default)
     or a remote Ollama backend when ``cfg['embed_backend'] == "ollama"``.
@@ -370,7 +412,8 @@ def build_embedder(cfg):
     model_name = cfg.get("embed_model", "intfloat/multilingual-e5-small")
     dev = resolve_device(cfg.get("embed_device"))
     torch.set_num_threads(os.cpu_count() or 8)
-    model = SentenceTransformer(model_name, device=dev)
+    with hf_download_allowed_if_uncached(model_name):
+        model = SentenceTransformer(model_name, device=dev)
     return model
 
 
@@ -447,8 +490,9 @@ def build_reranker(cfg):
             timeout=cfg.get("rerank_timeout", 15),
             cooldown=cfg.get("rerank_cooldown", 30))
     from sentence_transformers import CrossEncoder
-    model = cfg.get("rerank_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")
-    return CrossEncoder(model, device=resolve_device(cfg.get("embed_device")))
+    model_name = cfg.get("rerank_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+    with hf_download_allowed_if_uncached(model_name):
+        return CrossEncoder(model_name, device=resolve_device(cfg.get("embed_device")))
 
 
 def resolve_device(preferred=None):

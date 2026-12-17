@@ -991,7 +991,7 @@ def get_chat_reranker():
 
 EMBED_MODELS = [
     {"id": "intfloat/multilingual-e5-small", "label": "multilingual-e5-small (CPU, multilingual)",
-     "dim": 384, "est_mb": 130, "tier": "CPU / 3 GB", "mrl": False, "new": False},
+     "dim": 384, "est_mb": 470, "tier": "CPU / 3 GB", "mrl": False, "new": False},
     {"id": "sentence-transformers/all-MiniLM-L6-v2", "label": "all-MiniLM-L6-v2 (fast, English)",
      "dim": 384, "est_mb": 90, "tier": "CPU / 3 GB", "mrl": False, "new": False},
     {"id": "BAAI/bge-small-en-v1.5", "label": "bge-small-en-v1.5 (English)",
@@ -1088,7 +1088,9 @@ def _load_embed_model(model: str, device: str):
         watcher = threading.Thread(target=_watch, daemon=True)
         watcher.start()
         try:
-            embedder = SentenceTransformer(model, device=resolve_device(device))
+            from _paths import hf_download_allowed_if_uncached
+            with hf_download_allowed_if_uncached(model):
+                embedder = SentenceTransformer(model, device=resolve_device(device))
             dim = embedder.get_sentence_embedding_dimension()
         finally:
             poll.set()

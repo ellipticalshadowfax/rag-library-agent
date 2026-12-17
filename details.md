@@ -62,7 +62,8 @@ The default is `intfloat/multilingual-e5-small`. The name tells you a lot:
   expect a small *prompt prefix* (see below) that tells them whether text is a
   passage to index or a query to search with.
 - **`small`** — a compact model (about 384-dim vectors). It is fast on a CPU and
-  the whole model is only ~50 MB, but it trades some accuracy for that speed.
+  the whole model is only ~470 MB on disk (the bulk is the safetensors weights),
+  but it trades some accuracy for that speed.
 
 The model is loaded with the `sentence-transformers` library. You can swap it for
 a bigger one (`bge-m3`, `Qwen3-Embedding`) in `config.json` if you want higher

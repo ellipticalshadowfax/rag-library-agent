@@ -815,14 +815,14 @@
       <div class="small muted">Let's get the app set up for this machine. You can change anything later in the <b>Setup</b> tab.</div>
     </div>
     <div class="wizard-steps" id="wizSteps">
-      <span class="step active" data-step="0">1 &middot; LLM API</span>
+      <span class="step active" data-step="0">1 &middot; LLM API (optional)</span>
       <span class="step" data-step="1">2 &middot; Embeddings</span>
       <span class="step" data-step="2">3 &middot; Library</span>
     </div>
     <div class="wizard-body">
       <div class="wiz-page" data-page="0">
-        <h3>LLM API</h3>
-        <div class="small muted" style="margin-bottom:4px">Point to your local server (LM Studio / llama.cpp) or any remote/cloud OpenAI-compatible endpoint.</div>
+        <h3>LLM API (optional)</h3>
+        <div class="small muted" style="margin-bottom:4px">Optional — only needed for chat, summaries, and quiz generation. Point to your local server (LM Studio / llama.cpp) or any remote/cloud OpenAI-compatible endpoint, or skip this step and configure it later in the Setup tab.</div>
         <div>
           <label>Base URL</label>
           <input type="text" id="wizLlmUrl" placeholder="http://localhost:1234/v1">

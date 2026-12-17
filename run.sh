@@ -5,6 +5,9 @@
 #   RAG_DEVICE=gpu ./run.sh         -> GPU install (NVIDIA driver + VRAM required)
 #   RAG_PIP_EXTRAS=rapidocr ./run.sh -> also install the rapidocr OCR backend
 #   RAG_PORT=8080 ./run.sh          -> custom port
+#   RAG_SKIP_MODEL_DOWNLOAD=1 ./run.sh -> start without pre-downloading models
+#                                     (they download lazily on first use)
+#   RAG_HOST=0.0.0.0 RAG_ALLOWED_HOSTS=192.168.1.50 ./run.sh -> LAN access
 #
 # Install scheme (pyproject.toml):
 #   - default (CPU) installs the CORE deps only, with the lean CPU-only torch
@@ -125,28 +128,77 @@ else
     --python "$HERE/.venv/bin/python"
 fi
 
-# 3. First launch: download embedding model (pulled on demand, but fail fast here).
+# 3. First launch: pre-download embedding + reranker models (optional, non-fatal).
 #    Device is auto-resolved at runtime (CPU unless a usable CUDA is present).
-echo "==> Downloading embedding model (one-time)..."
-"$HERE/.venv/bin/python" - <<'PY'
-from sentence_transformers import SentenceTransformer
-import json, pathlib
-cfg = json.loads(pathlib.Path("config.json").read_text())
-SentenceTransformer(cfg.get("embed_model", "intfloat/multilingual-e5-small"), device="cpu")
-print("Embedding model ready.")
+#    Set RAG_SKIP_MODEL_DOWNLOAD=1 to skip and let models download lazily on
+#    first use (Setup tab "Download / load" or first ingest/rerank).
+if [ "${RAG_SKIP_MODEL_DOWNLOAD:-0}" = "1" ]; then
+  echo "==> Skipping model pre-download (RAG_SKIP_MODEL_DOWNLOAD=1)."
+  echo "    Models will be downloaded on first use."
+else
+  echo "==> Pre-downloading embedding + reranker models (one-time)..."
+  if ! "$HERE/.venv/bin/python" - <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import _paths
+from sentence_transformers import SentenceTransformer, CrossEncoder
+
+cfg = _paths.load_config_file()
+embed = cfg.get("embed_model", "intfloat/multilingual-e5-small")
+rerank = cfg.get("rerank_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+failed = []
+print(f"  embedding model: {embed}")
+try:
+    SentenceTransformer(embed, device="cpu")
+except Exception as e:
+    print(f"  WARNING: embedding model '{embed}' not downloaded: {e}", file=sys.stderr)
+    failed.append(embed)
+if cfg.get("rerank_enabled", True) and rerank:
+    print(f"  reranker model:  {rerank}")
+    try:
+        CrossEncoder(rerank, device="cpu")
+    except Exception as e:
+        print(f"  WARNING: reranker model '{rerank}' not downloaded: {e}", file=sys.stderr)
+        failed.append(rerank)
+if failed:
+    sys.exit(1)
+print("  Models ready.")
 PY
+  then
+    echo "==> WARNING: model pre-download failed or was incomplete."
+    echo "    The server will still start; missing models are fetched lazily"
+    echo "    on first use (or re-run ./run.sh once the issue is resolved)."
+  fi
+fi
 
 # 4. Check the LLM API is reachable (warn only)
 echo
-if curl -s -m 3 "$(python3 -c 'import json;print(json.load(open("config.json"))["llm_base_url"])')/models" >/dev/null 2>&1; then
+LLM_URL="$("$HERE/.venv/bin/python" - <<'PY' 2>/dev/null || true
+import sys
+sys.path.insert(0, "scripts")
+import _paths
+print(_paths.load_config_file().get("llm_base_url", ""))
+PY
+)"
+if [ -n "$LLM_URL" ] && curl -s -m 3 "${LLM_URL%/}/models" >/dev/null 2>&1; then
   echo "==> LLM API: online (good)."
 else
   echo "==> NOTE: LLM API not detected on the configured URL."
+  echo "    Optional: only needed for chat/summaries/quiz generation."
   echo "    (Setup tab configures it: local LM Studio/llama.cpp, or a remote/cloud provider.)"
 fi
 echo
 
 # 5. Launch web app
+case "$HOST" in
+  127.0.0.1|localhost|::1|"[::1]") ;;
+  *)
+    echo "==> NOTE: RAG_HOST=$HOST is not loopback. The host/origin guard in"
+    echo "    scripts/server.py only allows loopback hosts plus RAG_ALLOWED_HOSTS."
+    echo "    Set RAG_ALLOWED_HOSTS=your.host.or.ip (comma-separated) for LAN access."
+    echo
+    ;;
+esac
 echo "==> Starting RAG Library Agent"
 echo "    Device: ${DEVICE}"
 echo "    Open:  http://${HOST}:${PORT}"
